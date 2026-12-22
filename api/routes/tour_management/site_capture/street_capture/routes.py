@@ -16,6 +16,7 @@ from fastapi import (
 from core.auth import ensure_admin_user, require_authenticated_user
 from core.auth_context import AuthenticatedUser
 from core.database import floorplans_collection, tours_collection
+from core.capture_settings import ensure_panorama_capture
 from services.progress.overall.coverage_service import build_coverage_payload
 from services.progress.overall.progress_engine import calculate_progress
 from services.tour_management.tour_completion_notification_service import (
@@ -136,6 +137,8 @@ async def save_street_capture_tour(
     tour = tours_collection.find_one({"tour_id": tour_id})
     if not tour:
         raise HTTPException(404, "Tour not found")
+
+    ensure_panorama_capture(tour)
 
     if "coverage" not in tour:
         raise HTTPException(400, "Coverage not generated for this tour")

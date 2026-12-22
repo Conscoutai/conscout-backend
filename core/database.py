@@ -84,6 +84,7 @@ admin_db = client[ADMIN_DB_NAME]
 
 raw_floorplans_collection = db["sites"]
 raw_tours_collection = db["tours"]
+raw_cctv_cameras_collection = db["cctv_cameras"]
 raw_work_schedules_collection = db["work_schedules"]
 raw_schedule_baselines_collection = db["schedule_baselines"]
 raw_schedule_updates_collection = db["schedule_updates"]

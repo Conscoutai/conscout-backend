@@ -10,6 +10,7 @@ from api.routes.protected_assets import router as protected_assets_router
 from api.routes.project_setup import router as project_setup_router
 from api.routes.progress import router as progress_router
 from api.routes.tour_management import router as tour_management_router
+from api.routes.tour_management.site_capture.cctv import router as cctv_router
 from api.routes.features import router as features_router
 from api.routes.ai_management import router as ai_management_router
 from api.routes.notifications import router as notifications_router
@@ -30,6 +31,7 @@ api_router.include_router(notifications_router, dependencies=[Depends(require_au
 api_router.include_router(helpdesk_router)
 api_router.include_router(progress_router, dependencies=[Depends(require_authenticated_user)])
 api_router.include_router(tour_management_router, dependencies=[Depends(require_authenticated_user)])
+api_router.include_router(cctv_router)
 api_router.include_router(features_router, dependencies=[Depends(require_authenticated_user)])
 api_router.include_router(ai_management_router, dependencies=[Depends(require_authenticated_user)])
 api_router.include_router(protected_assets_router)

@@ -13,6 +13,7 @@ from exif import Image as ExifImage
 from fastapi import HTTPException, UploadFile
 
 from core.database import floorplans_collection, tours_collection
+from core.capture_settings import ensure_panorama_capture
 from utils.geo import gps_to_xy, haversine, project_point
 from services.tour_management.site_capture.shared.storage_service import (
     build_storage_key,
@@ -227,6 +228,13 @@ def upload_streetview_image(
     metadata: Optional[dict] = None,
 ):
     filename = image.filename or ""
+    existing = tours_collection.find_one({"tour_id": tour_id})
+    if existing:
+        ensure_panorama_capture(existing)
+    if floorplan_id:
+        target_project = floorplans_collection.find_one({"id": floorplan_id})
+        if target_project:
+            ensure_panorama_capture(target_project)
     filename_lower = filename.lower()
     allowed_ext = (".jpg", ".jpeg", ".png")
     allowed_types = {"image/jpeg", "image/png"}
@@ -234,7 +242,6 @@ def upload_streetview_image(
         raise HTTPException(400, "File must be a JPG, JPEG, or PNG")
 
     node_id = f"pano_{uuid.uuid4().hex}"
-    existing = tours_collection.find_one({"tour_id": tour_id})
     storage_key = resolve_storage_key_for_tour(tour_id, existing)
     if existing is None:
         storage_key = build_storage_key(tour_id, tour_name or tour_id)

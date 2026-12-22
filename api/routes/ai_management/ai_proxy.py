@@ -19,6 +19,7 @@ from core.config import (
     tour_raw_dir,
 )
 from core.database import tours_collection
+from core.capture_settings import ensure_panorama_capture
 
 router = APIRouter(tags=["AI"])
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ def _sync_streetview_images(tour_id: str) -> None:
     tour = tours_collection.find_one({"tour_id": tour_id})
     if not tour:
         raise HTTPException(404, f"Tour not found: {tour_id}")
+    ensure_panorama_capture(tour)
 
     tour_dir = tour_raw_dir(
         tour_id,

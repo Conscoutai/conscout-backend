@@ -1,0 +1,28 @@
+import json
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import ValidationError
+
+from core.auth import require_authenticated_user
+from core.auth_context import AuthenticatedUser
+from services.tour_management.site_capture.cctv_capture_service import CaptureInput, import_capture, list_cameras
+
+router = APIRouter(tags=["CCTV"])
+
+
+@router.get("/projects/{project_id}/cctv/cameras")
+def cameras(project_id: str, user: AuthenticatedUser = Depends(require_authenticated_user)):
+    return {"cameras": list_cameras(project_id, user)}
+
+
+@router.post("/projects/{project_id}/cctv/captures")
+def upload_capture(project_id: str, metadata_json: str = Form(...),
+                   files: list[UploadFile] = File(...),
+                   user: AuthenticatedUser = Depends(require_authenticated_user)):
+    if len(metadata_json) > 32000:
+        raise HTTPException(413, "Capture metadata is too large.")
+    try:
+        metadata = CaptureInput.model_validate(json.loads(metadata_json))
+    except (ValueError, ValidationError) as error:
+        raise HTTPException(422, "Check the capture date, source description and camera details.") from error
+    return import_capture(project_id, user, metadata, files)

@@ -16,6 +16,11 @@ def project_capture_type(project: dict) -> str:
     return "cctv" if project.get("capture_type") == "cctv" else "360"
 
 
+def ensure_panorama_capture(tour: dict) -> None:
+    if project_capture_type(tour) == "cctv" or tour.get("media_projection") == "rectilinear":
+        raise HTTPException(409, "CCTV snapshots use the camera capture workflow; panorama processing is unavailable.")
+
+
 def choose_project_capture_type(user: Optional[dict], requested=None) -> str:
     access = capture_access_for_user(user)
     value = requested if isinstance(requested, str) else None

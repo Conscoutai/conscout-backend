@@ -48,6 +48,10 @@ def list_all_tours():
             )
             thumbnail_url = preview_image_url
         tours.append({
+            "capture_type": doc.get("capture_type", "360"),
+            "synthetic": doc.get("synthetic", False),
+            "captured_at": doc.get("captured_at"),
+            "status": doc.get("status"),
             "tour_id": doc.get("tour_id"),
             "name": doc.get("name"),
             "storage_key": storage_key,
