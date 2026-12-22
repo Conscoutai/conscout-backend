@@ -2,6 +2,8 @@
 
 Main projects explicitly configured as `capture_type=cctv` use a separate authenticated import. Legacy projects default to 360.
 
+Display images: `GET /cctv/captures/{tour_id}/nodes/{node_id}/image?size=preview` checks owner/project membership on every request, including cache hits. Allowed sizes are `thumbnail` (480 px, quality 78), `preview` (960 px, quality 82) and `full` (1920 px, quality 90), bounded by the longest edge and never upscaled. WebP renditions are generated atomically in protected tour storage and reused; original images, checksums and database records are unchanged. Missing/legacy panorama nodes cannot use this route. Existing panorama asset routes remain unchanged.
+
 - `GET /projects/{floorplan_id}/cctv/cameras`: owner or invited project member; returns stable camera IDs, names and optional plan-pixel coordinates.
 - `POST /projects/{floorplan_id}/cctv/captures`: project owner with CCTV capability; multipart `metadata_json` plus repeated `files`.
 
