@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
@@ -14,10 +15,12 @@ from core.database import raw_tours_collection
 from services.tour_management.site_capture import cctv_capture_service as captures
 
 SnapshotSize = Literal['thumbnail', 'preview', 'full']
+SnapshotVariant = Literal['original', 'detection', 'segmentation']
 SIZES = {'thumbnail': (480, 78), 'preview': (960, 82), 'full': (1920, 90)}
 
 
-def display_image(tour_id: str, node_id: str, user: AuthenticatedUser, size: SnapshotSize = 'preview'):
+def display_image(tour_id: str, node_id: str, user: AuthenticatedUser, size: SnapshotSize = 'preview',
+                  variant: SnapshotVariant = 'original'):
     tour = raw_tours_collection.find_one({'tour_id': tour_id})
     if not tour:
         raise HTTPException(404, 'Capture not found.')
@@ -30,16 +33,33 @@ def display_image(tour_id: str, node_id: str, user: AuthenticatedUser, size: Sna
     if size not in SIZES:
         raise HTTPException(422, 'Choose thumbnail, preview or full display size.')
     root = Path(captures.resolve_storage_dir_for_tour(tour_id, tour)).resolve()
-    source = (root/'raw'/node['filename']).resolve()
-    if source.parent != (root/'raw').resolve() or not source.is_file():
+    if variant not in {'original', 'detection', 'segmentation'}:
+        raise HTTPException(422, 'Choose original, detection or segmentation.')
+    folder = {'original': 'raw', 'detection': 'detect', 'segmentation': 'detect+seg'}[variant]
+    filename = node.get('filename' if variant == 'original' else variant+'_filename')
+    if not filename and variant != 'original':
+        # Existing AI services publish URL metadata. Resolve only the basename
+        # inside this authenticated capture's variant directory, never a URL.
+        field = 'detectedImageUrl' if variant == 'detection' else 'segmentedImageUrl'
+        filename = Path(urlsplit(node.get(field) or '').path).name
+    if not filename:
+        raise HTTPException(404, 'Not processed yet.' if variant != 'original' else 'Camera image unavailable.')
+    source = (root/folder/filename).resolve()
+    if source.parent != (root/folder).resolve() or not source.is_file():
         raise HTTPException(404, 'Camera image unavailable.')
+    return render_display_file(source, root/'renditions', size)
+
+
+def render_display_file(source: Path, cache: Path, size: SnapshotSize):
+    """Render a file after its caller has checked ownership and its source path."""
+    if size not in SIZES:
+        raise HTTPException(422, 'Choose thumbnail, preview or full display size.')
     # Authentication and project membership are checked on every request, even
     # when the generated file already exists. Nothing is published to a CDN.
     width, quality = SIZES[size]
     stat = source.stat()
     key = hashlib.sha256((str(source)+'|'+str(stat.st_size)+'|'+str(stat.st_mtime_ns)
                           +'|'+str(width)+'|'+str(quality)+'|v1').encode()).hexdigest()
-    cache = root/'renditions'
     destination = cache/(key+'.webp')
     hit = destination.is_file()
     if not hit:
