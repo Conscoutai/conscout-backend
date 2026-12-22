@@ -11,6 +11,11 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+from bson import ObjectId
+from core.capture_settings import (
+    CaptureAccess, CaptureType, capture_access_for_user,
+    choose_project_capture_type, project_capture_type,
+)
 
 from core.auth import (
     ACCOUNT_ROLE_LITE_USER,
@@ -159,6 +164,7 @@ def _admin_project_registry_payload(project: dict, owner: Optional[dict]) -> dic
         "owner_name": owner_name,
         "created_at": project.get("created_at") or project.get("createdAt"),
         "updated_at": project.get("updated_at") or project.get("updatedAt"),
+        "capture_type": project_capture_type(project),
     }
 
 
@@ -191,6 +197,7 @@ def _admin_directory_user_payload(user: dict, *, app_name: str) -> dict:
         "is_subscription_admin": account_role
         in {"admin", "technical_admin", "super_admin"},
         "app": app_name,
+        "capture_access": capture_access_for_user(user),
         "plan_name": plan_name or "Starter Access",
         "subscription_status": subscription_status,
         "plan_joined_at": plan_joined_at,
@@ -266,6 +273,15 @@ class CreateManagedUserRequest(BaseModel):
     password: str
     app: str
     workspace: str = ""
+    capture_access: CaptureAccess = "360"
+
+
+class CaptureAccessRequest(BaseModel):
+    capture_access: CaptureAccess
+
+
+class ProjectCaptureTypeRequest(BaseModel):
+    capture_type: CaptureType
 
 
 class DeleteManagedUserRequest(BaseModel):
@@ -777,6 +793,8 @@ def create_managed_user(
     ensure_subscription_admin_user(current_user)
     app_name = payload.app.strip().lower()
     collection, app_name = _admin_directory_collection(app_name)
+    if app_name != "main" and payload.capture_access != "360":
+        raise HTTPException(400, "CCTV capture is available in the Main platform only.")
     name = payload.name.strip()
     email = _normalize_email(payload.email)
     password = payload.password.strip()
@@ -802,6 +820,7 @@ def create_managed_user(
         ),
         "account_status": "active",
         "allowed_apps": [app_name],
+        "capture_access": payload.capture_access,
         "session_token": "",
         "auth_sessions": [],
         "last_login_at": None,
@@ -813,6 +832,68 @@ def create_managed_user(
         "message": f"{app_name.title()} user created successfully.",
         "user": _admin_directory_user_payload(user, app_name=app_name),
     }
+
+
+@router.patch("/admin/users/{app}/{user_id}/capture-access")
+def update_managed_user_capture_access(
+    app: str,
+    user_id: str,
+    payload: CaptureAccessRequest,
+    current_user: AuthenticatedUser = Depends(require_authenticated_user),
+):
+    ensure_subscription_admin_user(current_user)
+    collection, app_name = _admin_directory_collection(app)
+    if app_name != "main":
+        raise HTTPException(400, "Capture access is managed for Main accounts only.")
+    user = _managed_customer_or_404(collection, user_id)
+    collection.update_one({"_id": user["_id"]}, {"$set": {
+        "capture_access": payload.capture_access,
+        "capture_access_updated_by": current_user.user_id,
+        "updated_at": int(time.time() * 1000),
+    }})
+    return {"capture_access": payload.capture_access, "message": "Capture access updated."}
+
+
+@router.patch("/admin/projects/{app}/{project_id}/capture-type")
+def update_admin_project_capture_type(
+    app: str,
+    project_id: str,
+    payload: ProjectCaptureTypeRequest,
+    current_user: AuthenticatedUser = Depends(require_authenticated_user),
+):
+    ensure_subscription_admin_user(current_user)
+    users, app_name = _admin_directory_collection(app)
+    if app_name != "main":
+        raise HTTPException(400, "CCTV projects are available in the Main platform only.")
+    sites = users.database["sites"]
+    choices = [{"id": project_id}, {"project_id": project_id}, {"_id": project_id}]
+    if ObjectId.is_valid(project_id):
+        choices.append({"_id": ObjectId(project_id)})
+    project = sites.find_one({"$or": choices})
+    if not project:
+        raise HTTPException(404, "Project was not found.")
+    owner_id = str(project.get("owner_user_id") or project.get("owner_id") or "")
+    owner = users.find_one({"user_id": owner_id}) if owner_id else None
+    if not owner:
+        raise HTTPException(409, "The project owner must be identified before changing its viewer.")
+    capture_type = choose_project_capture_type(owner, payload.capture_type)
+    # Existing panorama captures cannot be reinterpreted as flat snapshots, or vice versa.
+    if project_capture_type(project) != capture_type:
+        project_key = str(project.get("id") or project.get("project_id") or project["_id"])
+        tours = users.database["tours"].find({"$or": [
+            {"floorplan_id": project_key}, {"project_id": project_key},
+            {"site_name": project.get("site_name"), "$or": [
+                {"owner_user_id": owner_id}, {"owner_id": owner_id}, {"user_id": owner_id},
+            ]},
+        ]})
+        if any(project_capture_type(tour) != capture_type for tour in tours):
+            raise HTTPException(409, "Existing captures use a different format. Keep their current viewer or create a separate project.")
+    sites.update_one({"_id": project["_id"]}, {"$set": {
+        "capture_type": capture_type,
+        "capture_type_updated_by": current_user.user_id,
+        "updated_at": int(time.time() * 1000),
+    }})
+    return {"capture_type": capture_type, "message": "Project viewer updated."}
 
 
 @router.post("/admin/users/{app}/{user_id}/deactivate")
@@ -993,6 +1074,7 @@ def list_admin_projects(
             {},
             {
                 "site_name": 1,
+                "capture_type": 1,
                 "project_name": 1,
                 "name": 1,
                 "dxf_project_id": 1,
@@ -1246,6 +1328,7 @@ def list_admin_users(
                 "subscription": 1,
                 "pending_subscription_request": 1,
                 "account_status": 1,
+                "capture_access": 1,
                 "created_at": 1,
                 "last_login_at": 1,
                 "last_login_app": 1,

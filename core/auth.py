@@ -807,6 +807,7 @@ def revoke_user_session(
 
 
 def sanitize_user_payload(user: dict) -> dict:
+    from core.capture_settings import capture_access_for_user
     access_payload = _build_user_access_payload(user)
     subscription = user.get("subscription")
     pending_subscription_request = user.get("pending_subscription_request")
@@ -845,6 +846,7 @@ def sanitize_user_payload(user: dict) -> dict:
         "account_role": account_role_for_user(user),
         "allowed_apps": normalize_allowed_apps(user.get("allowed_apps")),
         "product": APP_SURFACE,
+        "capture_access": capture_access_for_user(user),
         "accessible_project_names": access_payload["accessible_project_names"],
         "plan_code": active_plan_code,
         "subscription": public_subscription,

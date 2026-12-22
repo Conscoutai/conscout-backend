@@ -15,7 +15,7 @@ from core.auth_context import AuthenticatedUser
 
 
 class ProjectCreationScheduleBaselineTests(unittest.TestCase):
-    def _create(self, *, filename: str, timezone_name: str = "Asia/Riyadh"):
+    def _create(self, *, filename: str, timezone_name: str = "Asia/Riyadh", capture_access: str = "360"):
         current_user = AuthenticatedUser(
             user_id="admin-1",
             email="admin@example.com",
@@ -29,11 +29,12 @@ class ProjectCreationScheduleBaselineTests(unittest.TestCase):
         baseline = UploadFile(file=BytesIO(b"baseline"), filename=filename)
 
         with (
+            patch.object(create_project, "find_account_by_user_id", return_value={"capture_access": capture_access}),
             patch.object(
                 create_project,
                 "create_floorplan",
                 return_value={"floorPlan": {"id": "floorplan-1"}},
-            ),
+            ) as floorplan_create,
             patch.object(
                 create_project,
                 "save_baseline_xer",
@@ -75,6 +76,7 @@ class ProjectCreationScheduleBaselineTests(unittest.TestCase):
                     creation_access=access,
                 )
             )
+            self.last_capture_type = floorplan_create.call_args.kwargs["capture_type"]
         return result, import_baseline
 
     def test_pdf_baseline_is_imported_with_selected_timezone(self):
@@ -95,6 +97,10 @@ class ProjectCreationScheduleBaselineTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 400)
         self.assertIn(".xer or .pdf", str(raised.exception.detail))
+
+    def test_cctv_only_owner_defaults_new_project_to_cctv(self):
+        self._create(filename="schedule.pdf", capture_access="cctv")
+        self.assertEqual(self.last_capture_type, "cctv")
 
 
 if __name__ == "__main__":

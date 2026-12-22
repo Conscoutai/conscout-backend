@@ -6,7 +6,8 @@ from uuid import uuid4
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
 
 from core.config import DEFAULT_SITE_NAME, ENABLE_DXF_PROCESSING
-from core.auth import ensure_admin_user, require_authenticated_user
+from core.auth import ensure_admin_user, require_authenticated_user, find_account_by_user_id
+from core.capture_settings import CaptureType, choose_project_capture_type
 from core.auth_context import AuthenticatedUser
 from services.project_setup.floorplan_service import create_floorplan
 from services.project_setup.site_config_service import (
@@ -95,11 +96,15 @@ async def create_project_floorplan(
     schedule_timezone: str = Form("UTC", alias="timezone"),
     zone_plan_pdf: Optional[UploadFile] = File(None),
     capture_mode: Literal["outdoor", "indoor"] = Form("outdoor"),
+    capture_type: Optional[CaptureType] = Form(None),
     currency_code: Optional[str] = Form(None),
     currency: Optional[str] = Form(None),
     creation_access: ProjectCreationAccess = Depends(require_project_creation_access),
 ):
     current_user = creation_access.user
+    effective_capture_type = choose_project_capture_type(
+        find_account_by_user_id(current_user.user_id), capture_type
+    )
     normalized_form_site = (site_name_form or "").strip()
     if normalized_form_site and normalized_form_site != site_name:
         raise HTTPException(400, "Path site_name and form site_name must match")
@@ -184,6 +189,7 @@ async def create_project_floorplan(
         baseline_xer_url=baseline_xer_url,
         baseline_xer_name=baseline_xer_name,
         capture_mode=capture_mode,
+        capture_type=effective_capture_type,
         currency_code=currency_code or currency,
         location=location or project_location or area_location,
         owner_user_id=current_user.user_id,
