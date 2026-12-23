@@ -19,6 +19,7 @@ from services.project_setup.safety_notification_service import (
     sync_safety_issue_notifications,
 )
 from services.features.comments.report_generation import generate_issue_report_pdf
+from services.features.comments.comment_anchor import normalize_anchor
 
 
 def _first_non_empty_string(*values) -> str:
@@ -350,6 +351,13 @@ def get_comments_for_pano(tour_id: str, pano_id: str, include_shared: bool = Fal
 
 
 def create_comment(payload: dict, *, current_user: AuthenticatedUser) -> dict:
+    tour = tours_collection.find_one({"tour_id": payload.get("tour_id")})
+    if not tour:
+        raise HTTPException(404, "Tour not found")
+    node = next((n for n in tour.get("nodes", []) if n.get("id") == payload.get("pano_id")), None)
+    if not node:
+        raise HTTPException(404, "Camera or capture point not found")
+    payload = normalize_anchor(payload, tour, node)
     comment_data = {k: v for k, v in payload.items() if v is not None}
     image_attachments = _normalize_image_attachments(comment_data)
     if image_attachments:

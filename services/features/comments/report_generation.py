@@ -5,12 +5,14 @@ import base64
 import os
 import re
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 from urllib.parse import urlparse
 
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
+from services.features.comments.comment_anchor import evidence_point, evidence_crop
+from services.tour_management.site_capture.shared.storage_service import resolve_storage_dir_for_tour
 
 from core.config import (
     DATA_DIR,
@@ -222,12 +224,25 @@ def _sanitize_filename(text: str) -> str:
 
 
 def _format_view(issue: dict) -> Optional[str]:
+    if issue.get("capture_type") == "cctv" or issue.get("anchor_type") == "image":
+        point = evidence_point(issue)
+        return f"Camera {issue.get('camera_id') or 'snapshot'} | Image X {point[0]:.3f}, Y {point[1]:.3f}" if point else "Camera snapshot (no image pin)"
     try:
         yaw = float(issue.get("yaw"))
         pitch = float(issue.get("pitch"))
     except (TypeError, ValueError):
         return None
     return f"Yaw {yaw:.2f}, Pitch {pitch:.2f}"
+
+
+def _format_capture_date(value) -> str:
+    try:
+        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone(timedelta(hours=3))).strftime('%d %b %Y %H:%M AST')
+    except (ValueError, TypeError):
+        return 'Not recorded'
 
 
 def _normalize_issue_type(issue: dict) -> str:
@@ -445,16 +460,10 @@ def _annotate_pano_image(image_path: str, issue: dict, output_dir: str) -> str:
         draw = ImageDraw.Draw(img)
         width, height = img.size
 
-        try:
-            yaw = float(issue.get("yaw"))
-            pitch = float(issue.get("pitch"))
-        except (TypeError, ValueError):
-            yaw = None
-            pitch = None
-
-        if yaw is not None and pitch is not None:
-            x = int(((yaw + 180.0) / 360.0) * width)
-            y = int((0.5 - (pitch / 180.0)) * height)
+        point = evidence_point(issue)
+        if point is not None:
+            x = int(point[0] * width)
+            y = int(point[1] * height)
             x = max(0, min(width - 1, x))
             y = max(0, min(height - 1, y))
 
@@ -482,32 +491,10 @@ def _crop_issue_area(image_path: str, issue: dict, output_dir: str, crop_ratio: 
         img = img.convert("RGB")
         width, height = img.size
 
-        try:
-            yaw = float(issue.get("yaw"))
-            pitch = float(issue.get("pitch"))
-        except (TypeError, ValueError):
-            yaw = None
-            pitch = None
-
-        if yaw is not None and pitch is not None:
-            x = int(((yaw + 180.0) / 360.0) * width)
-            y = int((0.5 - (pitch / 180.0)) * height)
-        else:
-            x, y = width // 2, height // 2
-
-        crop_w = max(120, int(width * crop_ratio))
-        crop_h = max(90, int(height * crop_ratio))
-        crop_w = min(crop_w, width)
-        crop_h = min(crop_h, height)
-        half_w = max(1, crop_w // 2)
-        half_h = max(1, crop_h // 2)
-
-        left = max(0, x - half_w)
-        upper = max(0, y - half_h)
-        right = min(width, x + half_w)
-        lower = min(height, y + half_h)
-
-        cropped = img.crop((left, upper, right, lower))
+        point = evidence_point(issue)
+        if point is None and issue.get("capture_type") == "cctv":
+            return None
+        cropped = img.crop(evidence_crop(width, height, point or (.5, .5), crop_ratio))
         out_path = os.path.join(output_dir, f"crop_issue_{os.path.basename(safe_path)}")
         cropped.save(out_path, format="PNG")
         return out_path
@@ -947,7 +934,7 @@ def _add_issue_summary_card(
     days_open: str,
 ) -> None:
     usable_w = pdf.w - pdf.l_margin - pdf.r_margin
-    _ensure_space(30)
+    _ensure_space(pdf, 30)
     y = pdf.get_y()
     pdf.set_font("Helvetica", "B", 9)
     pdf.set_text_color(15, 72, 128)
@@ -1051,11 +1038,11 @@ def _add_visual_evidence_row(
     title_h = 7
     box_h = 54
     card_h = title_h + box_h + 9
-    _ensure_space(card_h + 4)
+    _ensure_space(pdf, card_h + 4)
     y = pdf.get_y()
 
     for x, title, image_path, caption in (
-        (pdf.l_margin, "Visual Evidence", left_image, "360 capture with issue marker"),
+        (pdf.l_margin, "Visual Evidence", left_image, "Site capture with issue marker"),
         (pdf.l_margin + card_w + gap, "Issue Area", right_image, "Focused view of issue area"),
     ):
         pdf.set_xy(x, y)
@@ -1089,7 +1076,7 @@ def _add_location_details(
     floorplan_annotated: Optional[str],
     output_dir: str,
 ) -> None:
-    _ensure_space(62)
+    _ensure_space(pdf, 62)
     usable_w = pdf.w - pdf.l_margin - pdf.r_margin
     y = pdf.get_y()
     _add_card_title(pdf, "Location Details")
@@ -1104,12 +1091,13 @@ def _add_location_details(
     pdf.multi_cell(left_w - 31, 5, _latin1(_first_text(issue.get("area"), issue.get("location_area"), issue.get("locationArea"))))
     pdf.set_x(pdf.l_margin + 3)
     pdf.set_font("Helvetica", "B", 8)
-    pdf.cell(28, 5, _latin1("Pano ID"), ln=0)
+    snapshot = issue.get("capture_type") == "cctv"
+    pdf.cell(28, 5, _latin1("Camera" if snapshot else "Pano ID"), ln=0)
     pdf.set_font("Helvetica", "", 8)
-    pdf.multi_cell(left_w - 31, 5, _latin1(_first_text(issue.get("pano_id"))))
+    pdf.multi_cell(left_w - 31, 5, _latin1(_first_text(issue.get("camera_id") if snapshot else issue.get("pano_id"))))
     pdf.set_x(pdf.l_margin + 3)
     pdf.set_font("Helvetica", "B", 8)
-    pdf.cell(28, 5, _latin1("Orientation"), ln=0)
+    pdf.cell(28, 5, _latin1("Image pin" if snapshot else "Orientation"), ln=0)
     pdf.set_font("Helvetica", "", 8)
     pdf.multi_cell(left_w - 31, 5, _latin1(_format_view(issue) or "N/A"))
 
@@ -1127,7 +1115,7 @@ def _add_location_details(
 
 
 def _add_activity_log(pdf: FPDF, rows: list[tuple[str, str, str]]) -> None:
-    _ensure_space(40)
+    _ensure_space(pdf, 40)
     _add_card_title(pdf, "Activity Log")
     usable_w = pdf.w - pdf.l_margin - pdf.r_margin
     col_event = 48
@@ -1147,9 +1135,12 @@ def _add_activity_log(pdf: FPDF, rows: list[tuple[str, str, str]]) -> None:
 
 
 def generate_issue_report_pdf(*, issue: dict, tour: dict, node: Optional[dict], floorplan: Optional[dict]) -> str:
+    if tour.get("capture_type") == "cctv":
+        issue = {**issue, "capture_type": "cctv", "camera_id": (node or {}).get("camera_id", ""),
+                 "captured_at": (node or {}).get("captured_at") or tour.get("captured_at")}
     tour_id = tour.get("tour_id") or "tour_unknown"
     output_dir = os.path.join(
-        _resolve_existing_tour_dir(
+        resolve_storage_dir_for_tour(tour_id, tour) if tour.get("capture_type") == "cctv" else _resolve_existing_tour_dir(
             tour_id,
             owner_email=tour.get("owner_email"),
             owner_user_id=tour.get("owner_user_id"),
@@ -1184,6 +1175,12 @@ def generate_issue_report_pdf(*, issue: dict, tour: dict, node: Optional[dict], 
         owner_email=tour.get("owner_email"),
         owner_user_id=tour.get("owner_user_id"),
     )
+    if tour.get("capture_type") == "cctv":
+        from pathlib import Path
+        root = (Path(resolve_storage_dir_for_tour(tour_id, tour)) / "raw").resolve()
+        original = (root / str((node or {}).get("filename") or "")).resolve()
+        pano_path = str(original) if original.parent == root and original.is_file() else None
+        pano_url = None
     if not pano_path:
         pano_path = _download_remote_image(pano_url, output_dir)
 
@@ -1316,6 +1313,8 @@ def generate_issue_report_pdf(*, issue: dict, tour: dict, node: Optional[dict], 
         ],
     )
 
+    if tour.get("capture_type") == "cctv":
+        _add_info_row(pdf, [("Camera", issue.get("camera_id") or "Not recorded"), ("Captured at", _format_capture_date(issue.get("captured_at")))])
     _add_issue_summary_card(
         pdf,
         issue_title=issue_name,
