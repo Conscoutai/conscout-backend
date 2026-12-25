@@ -4,6 +4,7 @@ from typing import Literal, Optional
 from fastapi import HTTPException
 
 CaptureType = Literal["360", "cctv"]
+# "both" is only read from older accounts. New accounts choose one CaptureType.
 CaptureAccess = Literal["360", "cctv", "both"]
 
 

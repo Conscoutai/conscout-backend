@@ -9,6 +9,8 @@ This Main API change adds explicit capture capabilities while keeping existing a
 | Main user | `capture_access` | `360`, `cctv`, `both` | `360` |
 | Project/floorplan | `capture_type` | `360`, `cctv` | `360` |
 
+Each account now uses one capture type. The Admin endpoints accept only `360` or `cctv`; `both` is rejected with 422. Accounts already stored as `both` keep working until an administrator chooses one type.
+
 Account creation through Admin accepts optional `capture_access`. Lite accounts retain `360`. Public profiles and the admin user directory expose the value; the admin project registry exposes `capture_type`.
 
 Changing account capture access does not rewrite existing projects, captures or account roles. New projects owned by CCTV-only accounts default to `cctv`; legacy and Both accounts default to `360`. Explicit requested types must be enabled for the project owner.

@@ -68,7 +68,7 @@ class CaptureSettingsTests(TestCase):
 
     def test_customer_cannot_change_admin_configuration(self):
         self.current = AuthenticatedUser(user_id="owner", email="owner@example.test")
-        response = self.client.patch('/auth/admin/users/main/owner/capture-access', json={"capture_access": "both"})
+        response = self.client.patch('/auth/admin/users/main/owner/capture-access', json={"capture_access": "cctv"})
         self.assertIn(response.status_code, [401, 403])
         response = self.client.patch('/auth/admin/projects/main/villa/capture-type', json={"capture_type": "cctv"})
         self.assertIn(response.status_code, [401, 403])
@@ -78,6 +78,23 @@ class CaptureSettingsTests(TestCase):
         self.assertEqual(response.status_code, 422)
         response = self.client.patch('/auth/admin/users/lite/owner/capture-access', json={"capture_access": "cctv"})
         self.assertEqual(response.status_code, 400)
+
+    def test_accounts_can_no_longer_be_saved_with_both_types(self):
+        response = self.client.post('/auth/admin/users', json={"name": "Customer", "email": "both@example.test", "password": "local-test-password", "app": "main", "capture_access": "both"})
+        self.assertEqual(response.status_code, 422)
+        self.assertIsNone(self.users.find_one({"email": "both@example.test"}))
+        response = self.client.patch('/auth/admin/users/main/owner/capture-access', json={"capture_access": "both"})
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("capture_access", self.users.find_one({"user_id": "owner"}))
+
+    def test_existing_both_account_keeps_working_and_can_be_changed(self):
+        self.users.update_one({"user_id": "owner"}, {"$set": {"capture_access": "both"}})
+        self.assertEqual(choose_project_capture_type(self.users.find_one({"user_id": "owner"}), "cctv"), "cctv")
+        response = self.client.get('/auth/users?app=main')
+        self.assertEqual(response.json()['users'][0]['capture_access'], 'both')
+        response = self.client.patch('/auth/admin/users/main/owner/capture-access', json={"capture_access": "cctv"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.users.find_one({"user_id": "owner"})["capture_access"], "cctv")
 
     def test_existing_panorama_is_not_reinterpreted_as_cctv(self):
         self.users.update_one({'user_id': 'owner'}, {'$set': {'capture_access': 'both'}})

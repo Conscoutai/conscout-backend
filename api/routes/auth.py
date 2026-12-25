@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from bson import ObjectId
 from core.capture_settings import (
-    CaptureAccess, CaptureType, capture_access_for_user,
+    CaptureType, capture_access_for_user,
     choose_project_capture_type, project_capture_type,
 )
 
@@ -273,11 +273,11 @@ class CreateManagedUserRequest(BaseModel):
     password: str
     app: str
     workspace: str = ""
-    capture_access: CaptureAccess = "360"
+    capture_access: CaptureType = "360"
 
 
 class CaptureAccessRequest(BaseModel):
-    capture_access: CaptureAccess
+    capture_access: CaptureType
 
 
 class ProjectCaptureTypeRequest(BaseModel):
