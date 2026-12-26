@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from typing import Literal, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
@@ -41,6 +42,8 @@ class CameraInput(BaseModel):
 class CaptureInput(BaseModel):
     client_reference: str = Field(min_length=1, max_length=150)
     captured_at: str = Field(min_length=10, max_length=50)
+    # IANA name of the site's timezone, used to show the capture's local time.
+    timezone: str = Field(default="", max_length=64)
     name: str = Field(default="", max_length=150)
     source_kind: Literal["camera_snapshot", "synthetic_demo"] = "camera_snapshot"
     source_label: str = Field(default="", max_length=300)
@@ -78,13 +81,26 @@ def list_camera_setup(project_id: str, user: AuthenticatedUser) -> dict:
                 "heading": 1, "latitude": 1, "longitude": 1},
     ).sort("camera_id", 1))
     bounds = project.get("bounds") or {}
+    latest = raw_tours_collection.find_one(
+        {**owned, "capture_timezone": {"$nin": [None, ""]}}, {"capture_timezone": 1}, sort=[("uploaded_at", -1)])
     return {
         "cameras": cameras,
         "plan": {"width": bounds.get("width"), "height": bounds.get("height")},
         # An ID with saved photos must not be given to a different new camera.
         "used_camera_ids": sorted(filter(None, raw_tours_collection.distinct("nodes.camera_id", owned))),
         "has_map_location": len(project.get("calibration_points") or []) >= 2,
+        "timezone": (latest or {}).get("capture_timezone", ""),
+        "has_demo_captures": raw_tours_collection.find_one({**owned, "synthetic": True}, {"_id": 1}) is not None,
     }
+
+
+def _zone(name: str) -> Optional[ZoneInfo]:
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as error:
+        raise HTTPException(422, "Choose a valid timezone.") from error
 
 
 def _timestamp(value: str) -> datetime:
@@ -108,6 +124,7 @@ def import_capture(project_id: str, user: AuthenticatedUser,
     project = require_cctv_project(project_id, user, write=True)
     captured = _timestamp(metadata.captured_at)
     captured_iso = captured.isoformat()
+    zone = _zone(metadata.timezone)
     source_label = metadata.source_label.strip()
     if not metadata.client_reference.strip():
         raise HTTPException(422, "An import reference is required.")
@@ -166,7 +183,7 @@ def import_capture(project_id: str, user: AuthenticatedUser,
     existing = raw_tours_collection.find_one({"_id": tour_id})
     if existing:
         if existing.get("import_fingerprint") != fingerprint:
-            raise HTTPException(409, "A different capture already exists at this timestamp.")
+            raise HTTPException(409, "Different photos are already saved for this date and time. Check the time.")
         return _result(existing, True)
 
     # Registry documents use deterministic primary keys, so concurrent imports
@@ -183,14 +200,14 @@ def import_capture(project_id: str, user: AuthenticatedUser,
         # Direction and map location come from the saved setup, not the upload.
         item.update(heading=saved.get("heading"), lat=saved.get("latitude"), lon=saved.get("longitude"))
 
-    title = metadata.name.strip() or ("CCTV capture " + captured_iso[:10])
+    title = metadata.name.strip() or ("CCTV capture " + captured.astimezone(zone or timezone.utc).date().isoformat())
     storage_key = build_storage_key(tour_id, title)
     tour = {"_id": tour_id, "tour_id": tour_id, "floorplan_id": project_id,
             "project_id": project_id, "site_name": project["site_name"], "name": title,
             "owner_user_id": user.user_id, "owner_email": user.email,
             "storage_key": storage_key, "capture_type": "cctv", "media_projection": "rectilinear",
             "status": "complete", "created_at": int(captured.timestamp() * 1000),
-            "captured_at": captured_iso, "capture_started_at": captured_iso, "capture_ended_at": captured_iso,
+            "captured_at": captured_iso, "capture_timezone": metadata.timezone, "capture_started_at": captured_iso, "capture_ended_at": captured_iso,
             "uploaded_at": datetime.now(timezone.utc).isoformat(), "synthetic": metadata.source_kind == "synthetic_demo",
             "source_kind": metadata.source_kind, "source_label": source_label,
             "client_reference": metadata.client_reference.strip(), "import_fingerprint": fingerprint,
@@ -238,7 +255,7 @@ def import_capture(project_id: str, user: AuthenticatedUser,
         except DuplicateKeyError:
             saved = raw_tours_collection.find_one({"_id": tour_id})
             if not saved or saved.get("import_fingerprint") != fingerprint:
-                raise HTTPException(409, "A different capture already exists at this timestamp.")
+                raise HTTPException(409, "Different photos are already saved for this date and time. Check the time.")
             return _result(saved, True)
         return _result(tour, False)
     finally:

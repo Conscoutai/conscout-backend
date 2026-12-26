@@ -58,6 +58,21 @@ class CctvCaptureTests(TestCase):
         repeat = service.import_capture('villa', self.owner, self.metadata(7), self.files())
         self.assertTrue(repeat['duplicate']); self.assertEqual(self.db.tours.count_documents({}), 3)
 
+    def test_site_timezone_names_the_local_day_and_is_remembered(self):
+        first = service.list_camera_setup('villa', self.owner)
+        self.assertEqual((first['timezone'], first['has_demo_captures']), ('', False))
+        metadata = self.metadata(); metadata.captured_at = '2026-12-07T02:00:00+05:30'; metadata.timezone = 'Asia/Kolkata'
+        tour = self.db.tours.find_one({'tour_id': service.import_capture('villa', self.owner, metadata, self.files())['tour_id']})
+        self.assertEqual(tour['captured_at'], '2026-12-06T20:30:00+00:00')
+        self.assertEqual((tour['name'], tour['capture_timezone']), ('CCTV capture 2026-12-07', 'Asia/Kolkata'))
+        after = service.list_camera_setup('villa', self.owner)
+        self.assertEqual((after['timezone'], after['has_demo_captures']), ('Asia/Kolkata', True))
+        for bad in ['Mars/Base', '../etc/passwd']:
+            wrong = self.metadata(9); wrong.timezone = bad
+            with self.assertRaises(HTTPException) as error: service.import_capture('villa', self.owner, wrong, self.files())
+            self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(self.db.tours.count_documents({}), 1)
+
     def test_invalid_image_hash_position_or_date_creates_no_capture(self):
         cases = [('image', self.metadata(), self.files(b'not a PNG'))]
         metadata = self.metadata(); metadata.cameras[0].sha256 = '0'*64

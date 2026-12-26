@@ -51,6 +51,7 @@ def list_all_tours():
             "capture_type": doc.get("capture_type", "360"),
             "synthetic": doc.get("synthetic", False),
             "captured_at": doc.get("captured_at"),
+            "capture_timezone": doc.get("capture_timezone", ""),
             "status": doc.get("status"),
             "tour_id": doc.get("tour_id"),
             "name": doc.get("name"),
