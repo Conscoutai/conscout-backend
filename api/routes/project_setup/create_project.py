@@ -1,9 +1,11 @@
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Generator, Literal, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
+from PIL import Image, UnidentifiedImageError
 
 from core.config import DEFAULT_SITE_NAME, ENABLE_DXF_PROCESSING
 from core.auth import ensure_admin_user, require_authenticated_user, find_account_by_user_id
@@ -20,6 +22,11 @@ from services.project_setup.site_config_generation_service import (
 from services.project_setup.project_assets_service import (
     replace_site_dxfs_from_zip,
     save_baseline_xer,
+)
+from services.tour_management.site_capture.cctv_camera_setup_service import (
+    parse_cameras,
+    store_cameras,
+    validate_cameras,
 )
 from services.subscription_access_service import (
     release_lite_project_creation,
@@ -104,6 +111,7 @@ async def create_project_floorplan(
     currency: Optional[str] = Form(None),
     project_start_date: Optional[str] = Form(None),
     start_date: Optional[str] = Form(None),
+    cctv_cameras: Optional[str] = Form(None),
     creation_access: ProjectCreationAccess = Depends(require_project_creation_access),
 ):
     current_user = creation_access.user
@@ -119,6 +127,20 @@ async def create_project_floorplan(
         if requested_start_date
         else None
     )
+
+    # Check cameras before saving anything, so a mistake never leaves a
+    # half-created project behind.
+    cameras = None
+    if isinstance(cctv_cameras, str) and cctv_cameras.strip():
+        if effective_capture_type != "cctv":
+            raise HTTPException(422, "Only CCTV projects can have fixed cameras.")
+        cameras = parse_cameras(cctv_cameras)
+        try:
+            with Image.open(BytesIO(await file.read())) as plan:
+                validate_cameras(cameras, *plan.size)
+        except (UnidentifiedImageError, OSError) as error:
+            raise HTTPException(422, "The floor plan image could not be read.") from error
+        await file.seek(0)
 
     effective_site = site_name or DEFAULT_SITE_NAME
     # The client may provide an ID for retries. Otherwise the server creates
@@ -208,6 +230,8 @@ async def create_project_floorplan(
         owner_email=current_user.email,
         owner_name=current_user.name,
     )
+    if cameras:
+        store_cameras(result["floorPlan"], cameras)
     if isinstance(parsed_site_config, dict):
         floorplan_id = result.get("floorPlan", {}).get("id")
         upsert_floorplan_site_config(

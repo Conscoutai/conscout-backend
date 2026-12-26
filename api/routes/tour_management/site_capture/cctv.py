@@ -5,7 +5,8 @@ from pydantic import ValidationError
 
 from core.auth import require_authenticated_user
 from core.auth_context import AuthenticatedUser
-from services.tour_management.site_capture.cctv_capture_service import CaptureInput, import_capture, list_cameras
+from services.tour_management.site_capture.cctv_capture_service import CaptureInput, import_capture, list_camera_setup
+from services.tour_management.site_capture.cctv_camera_setup_service import CameraSetupInput, update_cameras
 from services.tour_management.site_capture.cctv_image_service import display_image, SnapshotSize, SnapshotVariant
 
 router = APIRouter(tags=["CCTV"])
@@ -19,7 +20,13 @@ def image(tour_id: str, node_id: str, size: SnapshotSize = 'preview', variant: S
 
 @router.get("/projects/{project_id}/cctv/cameras")
 def cameras(project_id: str, user: AuthenticatedUser = Depends(require_authenticated_user)):
-    return {"cameras": list_cameras(project_id, user)}
+    return list_camera_setup(project_id, user)
+
+
+@router.put("/projects/{project_id}/cctv/cameras")
+def save_cameras(project_id: str, payload: CameraSetupInput,
+                 user: AuthenticatedUser = Depends(require_authenticated_user)):
+    return update_cameras(project_id, user, payload.cameras)
 
 
 @router.post("/projects/{project_id}/cctv/captures")

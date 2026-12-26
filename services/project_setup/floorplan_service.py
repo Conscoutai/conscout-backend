@@ -107,7 +107,8 @@ def create_floorplan(
                 pointB_lon,
             )
         )
-        if safe_capture_mode == "outdoor" and not has_calibration:
+        # Fixed cameras are placed on the plan by hand, so GPS is optional.
+        if safe_capture_mode == "outdoor" and capture_type != "cctv" and not has_calibration:
             raise HTTPException(
                 422,
                 "Outdoor floorplans require Point A and Point B calibration values",

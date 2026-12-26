@@ -47,7 +47,7 @@ class CaptureInput(BaseModel):
     cameras: list[CameraInput] = Field(min_length=1, max_length=16)
 
 
-def _project(project_id: str, user: AuthenticatedUser, *, write: bool) -> dict:
+def require_cctv_project(project_id: str, user: AuthenticatedUser, *, write: bool) -> dict:
     project = raw_floorplans_collection.find_one({"id": project_id})
     if not project:
         raise HTTPException(404, "Project not found.")
@@ -66,12 +66,25 @@ def _project(project_id: str, user: AuthenticatedUser, *, write: bool) -> dict:
     return project
 
 
-def list_cameras(project_id: str, user: AuthenticatedUser) -> list[dict]:
-    project = _project(project_id, user, write=False)
-    return list(raw_cctv_cameras_collection.find(
-        {"project_id": project_id, "owner_user_id": project["owner_user_id"]},
-        {"_id": 0, "camera_id": 1, "name": 1, "x": 1, "y": 1},
+def camera_registry_key(owner_id: str, project_id: str, camera_id: str) -> str:
+    return hashlib.sha256((owner_id + "|" + project_id + "|" + camera_id).encode()).hexdigest()
+
+
+def list_camera_setup(project_id: str, user: AuthenticatedUser) -> dict:
+    project = require_cctv_project(project_id, user, write=False)
+    owned = {"project_id": project_id, "owner_user_id": project["owner_user_id"]}
+    cameras = list(raw_cctv_cameras_collection.find(
+        owned, {"_id": 0, "camera_id": 1, "name": 1, "x": 1, "y": 1,
+                "heading": 1, "latitude": 1, "longitude": 1},
     ).sort("camera_id", 1))
+    bounds = project.get("bounds") or {}
+    return {
+        "cameras": cameras,
+        "plan": {"width": bounds.get("width"), "height": bounds.get("height")},
+        # An ID with saved photos must not be given to a different new camera.
+        "used_camera_ids": sorted(filter(None, raw_tours_collection.distinct("nodes.camera_id", owned))),
+        "has_map_location": len(project.get("calibration_points") or []) >= 2,
+    }
 
 
 def _timestamp(value: str) -> datetime:
@@ -92,7 +105,7 @@ def _result(tour: dict, duplicate: bool) -> dict:
 
 def import_capture(project_id: str, user: AuthenticatedUser,
                    metadata: CaptureInput, files: list[UploadFile]) -> dict:
-    project = _project(project_id, user, write=True)
+    project = require_cctv_project(project_id, user, write=True)
     captured = _timestamp(metadata.captured_at)
     captured_iso = captured.isoformat()
     source_label = metadata.source_label.strip()
@@ -159,7 +172,7 @@ def import_capture(project_id: str, user: AuthenticatedUser,
     # Registry documents use deterministic primary keys, so concurrent imports
     # cannot create two identities for one physical camera.
     for item in prepared:
-        camera_key = hashlib.sha256((user.user_id + "|" + project_id + "|" + item["camera_id"]).encode()).hexdigest()
+        camera_key = camera_registry_key(user.user_id, project_id, item["camera_id"])
         registry = {"camera_id": item["camera_id"], "name": item["name"],
                     "x": item["x"], "y": item["y"], "project_id": project_id,
                     "owner_user_id": user.user_id, "owner_email": user.email}
@@ -167,6 +180,8 @@ def import_capture(project_id: str, user: AuthenticatedUser,
         saved = raw_cctv_cameras_collection.find_one({"_id": camera_key})
         if any(saved.get(k) != registry[k] for k in registry):
             raise HTTPException(409, "Camera name or plan position differs from its existing setup.")
+        # Direction and map location come from the saved setup, not the upload.
+        item.update(heading=saved.get("heading"), lat=saved.get("latitude"), lon=saved.get("longitude"))
 
     title = metadata.name.strip() or ("CCTV capture " + captured_iso[:10])
     storage_key = build_storage_key(tour_id, title)
@@ -193,7 +208,8 @@ def import_capture(project_id: str, user: AuthenticatedUser,
                 "name": item["name"], "filename": filename,
                 "imageUrl": build_streetview_url(storage_key, "raw", filename),
                 "floorplan_id": project_id, "x": item["x"], "y": item["y"],
-                "lat": None, "lon": None, "captured_at": captured_iso,
+                "heading": item["heading"], "lat": item["lat"], "lon": item["lon"],
+                "captured_at": captured_iso,
                 "synthetic": tour["synthetic"], "media_projection": "rectilinear",
                 "analysis_eligible": False, "source_kind": metadata.source_kind, "source_label": source_label,
                 "content_sha256": item["sha256"], "width": item["width"], "height": item["height"],

@@ -24,7 +24,7 @@ def display_image(tour_id: str, node_id: str, user: AuthenticatedUser, size: Sna
     tour = raw_tours_collection.find_one({'tour_id': tour_id})
     if not tour:
         raise HTTPException(404, 'Capture not found.')
-    captures._project(tour.get('floorplan_id', ''), user, write=False)
+    captures.require_cctv_project(tour.get('floorplan_id', ''), user, write=False)
     if tour.get('capture_type') != 'cctv' or tour.get('media_projection') != 'rectilinear':
         raise HTTPException(409, 'Display renditions are available for CCTV snapshots only.')
     node = next((n for n in tour.get('nodes', []) if n.get('id') == node_id), None)

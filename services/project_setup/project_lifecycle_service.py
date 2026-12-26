@@ -23,6 +23,7 @@ from core.database import (
     safety_audit_events_collection,
     safety_records_collection,
     project_materials_collection,
+    raw_cctv_cameras_collection,
     tours_collection,
     work_schedules_collection,
 )
@@ -138,6 +139,9 @@ def delete_project(site_name: str) -> None:
     tours_collection.delete_many(
         tour_filter
     )
+    # Camera records belong to the exact project IDs found above.
+    if floorplan_ids:
+        raw_cctv_cameras_collection.delete_many({"project_id": {"$in": floorplan_ids}})
     work_schedules_collection.delete_many(
         {"$or": [{"project_id": normalized_site}, {"site_name": normalized_site}]}
     )

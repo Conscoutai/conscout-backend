@@ -192,7 +192,8 @@ class DXFService:
         floorplan = floorplan or floorplans_collection.find_one(
             sort=[("_id", -1)]
         )
-        if not floorplan:
+        # Plans without GPS calibration cannot place GPS objects.
+        if not floorplan or not floorplan.get("origin"):
             return stitched
 
         for obj in objects:
