@@ -29,6 +29,9 @@ from services.progress.work_schedule.baseline_service import (
     import_schedule_baseline,
     import_schedule_zone_plan,
 )
+from services.progress.work_schedule.work_schedule_service import (
+    normalize_work_schedule_date,
+)
 from services.progress.work_schedule.zone_plan_parser import (
     ZonePlanParseError,
     parse_zone_plan_pdf,
@@ -99,6 +102,8 @@ async def create_project_floorplan(
     capture_type: Optional[CaptureType] = Form(None),
     currency_code: Optional[str] = Form(None),
     currency: Optional[str] = Form(None),
+    project_start_date: Optional[str] = Form(None),
+    start_date: Optional[str] = Form(None),
     creation_access: ProjectCreationAccess = Depends(require_project_creation_access),
 ):
     current_user = creation_access.user
@@ -108,6 +113,12 @@ async def create_project_floorplan(
     normalized_form_site = (site_name_form or "").strip()
     if normalized_form_site and normalized_form_site != site_name:
         raise HTTPException(400, "Path site_name and form site_name must match")
+    requested_start_date = (project_start_date or start_date or "").strip()
+    effective_start_date = (
+        normalize_work_schedule_date(requested_start_date)
+        if requested_start_date
+        else None
+    )
 
     effective_site = site_name or DEFAULT_SITE_NAME
     # The client may provide an ID for retries. Otherwise the server creates
@@ -191,6 +202,7 @@ async def create_project_floorplan(
         capture_mode=capture_mode,
         capture_type=effective_capture_type,
         currency_code=currency_code or currency,
+        project_start_date=effective_start_date,
         location=location or project_location or area_location,
         owner_user_id=current_user.user_id,
         owner_email=current_user.email,

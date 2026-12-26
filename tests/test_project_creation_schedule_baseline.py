@@ -15,7 +15,7 @@ from core.auth_context import AuthenticatedUser
 
 
 class ProjectCreationScheduleBaselineTests(unittest.TestCase):
-    def _create(self, *, filename: str, timezone_name: str = "Asia/Riyadh", capture_access: str = "360"):
+    def _create(self, *, filename: str, timezone_name: str = "Asia/Riyadh", capture_access: str = "360", project_start_date=None, start_date=None):
         current_user = AuthenticatedUser(
             user_id="admin-1",
             email="admin@example.com",
@@ -73,10 +73,13 @@ class ProjectCreationScheduleBaselineTests(unittest.TestCase):
                     capture_mode="indoor",
                     currency_code="SAR",
                     currency=None,
+                    project_start_date=project_start_date,
+                    start_date=start_date,
                     creation_access=access,
                 )
             )
             self.last_capture_type = floorplan_create.call_args.kwargs["capture_type"]
+            self.last_start_date = floorplan_create.call_args.kwargs["project_start_date"]
         return result, import_baseline
 
     def test_pdf_baseline_is_imported_with_selected_timezone(self):
@@ -101,6 +104,19 @@ class ProjectCreationScheduleBaselineTests(unittest.TestCase):
     def test_cctv_only_owner_defaults_new_project_to_cctv(self):
         self._create(filename="schedule.pdf", capture_access="cctv")
         self.assertEqual(self.last_capture_type, "cctv")
+
+    def test_project_start_date_is_passed_to_the_project_record(self):
+        self._create(filename="schedule.pdf", project_start_date="2026-12-01", start_date="2026-12-01")
+        self.assertEqual(self.last_start_date, "2026-12-01")
+        self._create(filename="schedule.pdf", start_date="2026-12-02")
+        self.assertEqual(self.last_start_date, "2026-12-02")
+        self._create(filename="schedule.pdf")
+        self.assertIsNone(self.last_start_date)
+
+    def test_invalid_project_start_date_is_rejected(self):
+        with self.assertRaises(HTTPException) as raised:
+            self._create(filename="schedule.pdf", project_start_date="not-a-date")
+        self.assertEqual(raised.exception.status_code, 400)
 
 
 if __name__ == "__main__":

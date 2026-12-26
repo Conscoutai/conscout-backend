@@ -43,6 +43,7 @@ def create_floorplan(
     capture_mode: Literal["outdoor", "indoor"] = "outdoor",
     capture_type: Literal["360", "cctv"] = "360",
     currency_code: Optional[str] = None,
+    project_start_date: Optional[str] = None,
     location: Optional[str] = None,
     owner_user_id: Optional[str] = None,
     owner_email: Optional[str] = None,
@@ -219,6 +220,9 @@ def create_floorplan(
             "created_by_email": (owner_email or existing_owner_email),
             "owner_id": (owner_user_id or existing_owner_user_id),
         }
+        if project_start_date:
+            floorplan_metadata["project_start_date"] = project_start_date
+            floorplan_metadata["start_date"] = project_start_date
         if scale is not None:
             floorplan_metadata["scale"] = scale
         if rotation_deg is not None:
